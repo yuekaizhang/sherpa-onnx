@@ -25,86 +25,93 @@ def get_args():
     return parser.parse_args()
 
 
-def add_meta_data(filename: str, meta_data: Dict[str, Any]):
-    """Add meta data to an ONNX model. It is changed in-place.
+# def add_meta_data(filename: str, meta_data: Dict[str, Any]):
+#     """Add meta data to an ONNX model. It is changed in-place.
 
-    Args:
-      filename:
-        Filename of the ONNX model to be changed.
-      meta_data:
-        Key-value pairs.
-    """
-    model = onnx.load(filename)
-    while len(model.metadata_props):
-        model.metadata_props.pop()
+#     Args:
+#       filename:
+#         Filename of the ONNX model to be changed.
+#       meta_data:
+#         Key-value pairs.
+#     """
+#     model = onnx.load(filename)
+#     while len(model.metadata_props):
+#         model.metadata_props.pop()
 
-    for key, value in meta_data.items():
-        meta = model.metadata_props.add()
-        meta.key = key
-        meta.value = str(value)
+#     for key, value in meta_data.items():
+#         meta = model.metadata_props.add()
+#         meta.key = key
+#         meta.value = str(value)
 
-    onnx.save(model, filename)
+#     onnx.save(model, filename)
 
 
 @torch.no_grad()
 def main():
     args = get_args()
     print(vars(args))
-    id2tokens = load_tokens()
+    download_dir = "/workspace_yuekai/asr/funasr-nano-with-ctc"
+    id2tokens = load_tokens(os.path.join(download_dir, "tokens.txt"))
 
     vocab_size = len(id2tokens)
     blank_id = vocab_size - 1
 
     print("loading model")
 
-    model = load_torch_model()
+
+    model = load_torch_model(os.path.join(download_dir, "model_with_audio_adaptor_latest.pt"))
     model.eval()
 
-    x = torch.randn(1, 30, 560, dtype=torch.float32)
+    x = torch.randn(2, 100, 560, dtype=torch.float32)
+    input_lengths = torch.tensor([x.shape[1], x.shape[1]])
 
     opset_version = args.opset_version
     filename = "model.onnx"
     torch.onnx.export(
         model,
-        x,
+        (x, input_lengths),
         filename,
         opset_version=opset_version,
-        input_names=["x"],
-        output_names=["logits"],
+        input_names=["x", "input_lengths"],
+        output_names=["encoder_out", "logits", "encoder_out_lengths"],
         dynamic_axes={
-            "x": {1: "T"},
+            "x": {0: "N", 1: "T"},
+            "input_lengths": {0: "N"},
+            "encoder_out": {0: "N", 1: "T"},
+            "logits": {0: "N", 1: "T"},
+            "encoder_out_lengths": {0: "N"},
         },
     )
 
-    model_author = "FunAudioLLM"
-    comment = os.environ.get("comment", "FunAudioLLM/Fun-ASR-Nano-2512")
-    url = "https://huggingface.co/FunAudioLLM/Fun-ASR-Nano-2512"
+    # model_author = "FunAudioLLM"
+    # comment = os.environ.get("comment", "FunAudioLLM/Fun-ASR-Nano-2512")
+    # url = "https://huggingface.co/FunAudioLLM/Fun-ASR-Nano-2512"
 
-    meta_data = {
-        "lfr_window_size": 7,
-        "lfr_window_shift": 6,
-        "normalize_samples": 0,  # input should be in the range [-32768, 32767]
-        "model_type": "sense_voice_ctc",
-        "version": "1",
-        "model_author": model_author,
-        "maintainer": "k2-fsa",
-        "vocab_size": vocab_size,
-        "blank_id": blank_id,
-        "comment": comment,
-        "url": url,
-    }
-    add_meta_data(filename=filename, meta_data=meta_data)
+    # meta_data = {
+    #     "lfr_window_size": 7,
+    #     "lfr_window_shift": 6,
+    #     "normalize_samples": 0,  # input should be in the range [-32768, 32767]
+    #     "model_type": "sense_voice_ctc",
+    #     "version": "1",
+    #     "model_author": model_author,
+    #     "maintainer": "k2-fsa",
+    #     "vocab_size": vocab_size,
+    #     "blank_id": blank_id,
+    #     "comment": comment,
+    #     "url": url,
+    # }
+    # add_meta_data(filename=filename, meta_data=meta_data)
 
-    filename_int8 = "model.int8.onnx"
-    quantize_dynamic(
-        model_input=filename,
-        model_output=filename_int8,
-        op_types_to_quantize=["MatMul"],
-        # Note that we have to use QUInt8 here.
-        #
-        # When QInt8 is used, C++ onnxruntime produces incorrect results
-        weight_type=QuantType.QUInt8,
-    )
+    # filename_int8 = "model.int8.onnx"
+    # quantize_dynamic(
+    #     model_input=filename,
+    #     model_output=filename_int8,
+    #     op_types_to_quantize=["MatMul"],
+    #     # Note that we have to use QUInt8 here.
+    #     #
+    #     # When QInt8 is used, C++ onnxruntime produces incorrect results
+    #     weight_type=QuantType.QUInt8,
+    # )
 
 
 if __name__ == "__main__":

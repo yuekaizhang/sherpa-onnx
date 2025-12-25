@@ -6,7 +6,6 @@ import torch.nn
 import torch.nn as nn
 import torch.nn.functional as F
 
-
 class SinusoidalPositionEncoder(nn.Module):
     def __init__(self, d_model=80, dropout_rate=0.1):
         super().__init__()
@@ -220,6 +219,32 @@ class MultiHeadedAttentionSANM(nn.Module):
         return att_outs + fsmn_memory
 
 
+class LayerNorm(nn.LayerNorm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+
+    def forward(self, input):
+        output = F.layer_norm(
+            input.float(),
+            self.normalized_shape,
+            self.weight.float() if self.weight is not None else None,
+            self.bias.float() if self.bias is not None else None,
+            self.eps,
+        )
+        return output.type_as(input)
+
+
+def sequence_mask(lengths, maxlen=None, dtype=torch.float32, device=None):
+    if maxlen is None:
+        maxlen = lengths.max()
+    row_vector = torch.arange(0, maxlen, 1).to(lengths.device)
+    matrix = torch.unsqueeze(lengths, dim=-1)
+    mask = row_vector < matrix
+    mask = mask.detach()
+
+    return mask.type(dtype).to(device) if device is not None else mask.type(dtype)
+
+
 class EncoderLayerSANM(nn.Module):
     def __init__(
         self,
@@ -315,33 +340,18 @@ class EncoderLayerSANM(nn.Module):
                         mask_att_chunk_encoder=mask_att_chunk_encoder,
                     )
                 )
-                return x, mask
         if not self.normalize_before:
             x = self.norm1(x)
 
         residual = x
         if self.normalize_before:
             x = self.norm2(x)
+
         x = residual + stoch_layer_coeff * self.dropout(self.feed_forward(x))
         if not self.normalize_before:
             x = self.norm2(x)
 
         return x, mask, cache, mask_shfit_chunk, mask_att_chunk_encoder
-
-
-class LayerNorm(nn.LayerNorm):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-
-    def forward(self, input):
-        output = F.layer_norm(
-            input.float(),
-            self.normalized_shape,
-            self.weight.float() if self.weight is not None else None,
-            self.bias.float() if self.bias is not None else None,
-            self.eps,
-        )
-        return output.type_as(input)
 
 
 class SenseVoiceEncoderSmall(nn.Module):
@@ -441,8 +451,10 @@ class SenseVoiceEncoderSmall(nn.Module):
     def forward(
         self,
         xs_pad: torch.Tensor,
+        ilens: torch.Tensor,
     ):
-        masks = None
+        maxlen = xs_pad.shape[1]
+        masks = sequence_mask(ilens, maxlen=maxlen, device=ilens.device)[:, None, :]
 
         xs_pad *= self.output_size**0.5
 
@@ -459,12 +471,14 @@ class SenseVoiceEncoderSmall(nn.Module):
 
         xs_pad = self.after_norm(xs_pad)
 
+        olens = masks.squeeze(1).sum(1).int()
+
         for layer_idx, encoder_layer in enumerate(self.tp_encoders):
             encoder_outs = encoder_layer(xs_pad, masks)
             xs_pad, masks = encoder_outs[0], encoder_outs[1]
 
         xs_pad = self.tp_norm(xs_pad)
-        return xs_pad
+        return xs_pad, olens
 
 
 class CTC(nn.Module):
@@ -578,14 +592,16 @@ class SenseVoiceSmall(nn.Module):
             7 + len(self.lid_dict) + len(self.textnorm_dict), self.input_size
         )
 
-    def forward(self, x, prompt):
+    def forward(self, x, speech_lengths, prompt):
         input_query = self.embed(prompt).unsqueeze(0)
 
         # for export, we always assume x and self.neg_mean are on CPU
         x = (x + self.neg_mean) * self.inv_stddev
         x = torch.cat((input_query, x), dim=1)
 
-        encoder_out = self.encoder(x)
+        speech_lengths = speech_lengths + input_query.size(1)
+
+        encoder_out, encoder_out_lens = self.encoder(x, speech_lengths)
         logits = self.ctc.ctc_lo(encoder_out)
 
-        return logits
+        return logits, encoder_out_lens

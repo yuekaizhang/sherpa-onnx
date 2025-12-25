@@ -3,7 +3,7 @@
 
 import base64
 from pathlib import Path
-
+import os
 import torch
 
 import nano
@@ -28,14 +28,14 @@ def load_tokens(filename: str = "./tokens.txt"):
     return id2token
 
 
-def load_torch_model():
-    if not Path("./model.pt").is_file():
+def load_torch_model(filename: str = "./model.pt"):
+    if not Path(filename).is_file():
         raise ValueError(
             "Please download files from https://huggingface.co/csukuangfj/funasr-nano-with-ctc"
         )
     model = nano.Nano()
 
-    state_dict = torch.load("./model.pt", map_location="cpu")
+    state_dict = torch.load(filename, map_location="cpu")
     model.load_state_dict(state_dict, strict=True)
     model.eval()
 
@@ -46,23 +46,31 @@ def load_torch_model():
 
 @torch.no_grad()
 def main():
-    model = load_torch_model()
+    download_dir = "/workspace_yuekai/asr/funasr-nano-with-ctc"
+    model = load_torch_model(os.path.join(download_dir, "model_with_audio_adaptor_latest.pt"))
     num_params = sum(p.numel() for p in model.parameters())
     print("num_params (M)", num_params, num_params / 1000000)
 
-    samples, sample_rate = test_onnx.load_audio("./zh.wav")
+    samples, sample_rate = test_onnx.load_audio(os.path.join(download_dir, "zh.wav"))
     assert sample_rate == 16000, sample_rate
 
-    features = test_onnx.compute_feat(samples=samples, sample_rate=sample_rate)
-    x = torch.from_numpy(features)[None]
-    logits = model(x)
+    features = test_onnx.compute_feat(samples=samples, sample_rate=sample_rate, window_size=7, window_shift=6)
+    # breakpoint()
+    x = torch.from_numpy(features)[None].clone()
+    # breakpoint()
+    input_lengths = torch.tensor([x.shape[1]])
+    
+    encoder_out, logits, encoder_out_lengths = model(x.clone(), input_lengths)
+    # breakpoint()
+
+
 
     idx = logits.squeeze(0).argmax(dim=-1)
     print(idx)
     idx = torch.unique_consecutive(idx).tolist()
     print(idx)
 
-    id2token = load_tokens("./tokens.txt")
+    id2token = load_tokens(os.path.join(download_dir, "tokens.txt"))
     blank_id = len(id2token) - 1
 
     idx = [i for i in idx if i != blank_id]
@@ -74,7 +82,6 @@ def main():
 
     text = s.decode().strip()
     print(text)
-
 
 if __name__ == "__main__":
     main()

@@ -12,20 +12,24 @@ class Nano(nn.Module):
         super().__init__()
         self.audio_encoder = torch_model.SenseVoiceEncoderSmall()
         self.ctc_decoder = adaptor.Transformer()
+        self.audio_adaptor = adaptor.Transformer(llm_dim=1024, n_layer=2)
         # blank is 60514, i.e., the last token id
         self.ctc = torch_model.CTC(
             odim=vocab_size,
             encoder_output_size=self.audio_encoder.output_size,
         )
 
-    def forward(self, x):
+    def forward(self, x, input_lengths):
         """
         Args:
           x: (N, T, C)
         Returns:
           - logits: (N, T, vocab_size)
         """
-        encoder_out = self.audio_encoder(x)
-        encoder_out = self.ctc_decoder(encoder_out)
-        logits = self.ctc.ctc_lo(encoder_out)
-        return logits
+        encoder_out, encoder_out_lens = self.audio_encoder(x, input_lengths)
+        adaptor_encoder_out, adaptor_encoder_out_lens = self.audio_adaptor(encoder_out, encoder_out_lens)
+        ctc_encoder_out, ctc_encoder_out_lengths = self.ctc_decoder(encoder_out, encoder_out_lens)
+
+        # assert ctc_encoder_out_lengths == adaptor_encoder_out_lens, (ctc_encoder_out_lengths, adaptor_encoder_out_lens)
+        ctc_logits = self.ctc.ctc_lo(ctc_encoder_out)
+        return adaptor_encoder_out, ctc_logits, adaptor_encoder_out_lens

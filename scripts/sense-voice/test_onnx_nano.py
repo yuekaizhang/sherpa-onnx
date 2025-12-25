@@ -21,6 +21,7 @@ from test_onnx import compute_feat, load_audio
 
 import onnxruntime as ort
 import librosa
+import numpy as np
 
 
 def get_args():
@@ -31,21 +32,21 @@ def get_args():
     parser.add_argument(
         "--model",
         type=str,
-        required=True,
+        default="/workspace_yuekai/asr/sherpa-onnx/scripts/sense-voice/model.onnx",
         help="Path to model.onnx",
     )
 
     parser.add_argument(
         "--tokens",
         type=str,
-        required=True,
+        default="/workspace_yuekai/asr/funasr-nano-with-ctc/tokens.txt",
         help="Path to tokens.txt",
     )
 
     parser.add_argument(
         "--wave",
         type=str,
-        required=True,
+        default="/workspace_yuekai/asr/funasr-nano-with-ctc/zh.wav",
         help="The input wave to be recognized",
     )
 
@@ -66,23 +67,26 @@ class OnnxModel:
             providers=["CPUExecutionProvider"],
         )
 
-        meta = self.model.get_modelmeta().custom_metadata_map
+        # meta = self.model.get_modelmeta().custom_metadata_map
 
-        self.window_size = int(meta["lfr_window_size"])  # lfr_m
-        self.window_shift = int(meta["lfr_window_shift"])  # lfr_n
-        self.blank_id = int(meta["blank_id"])
+        self.window_size = 7# lfr_m
+        self.window_shift = 6# lfr_n
+        # self.blank_id = int(meta["blank_id"])
 
-    def __call__(self, x):
-        logits = self.model.run(
+    def __call__(self, x, input_lengths):
+        encoder_out, logits, encoder_out_lengths = self.model.run(
             [
                 self.model.get_outputs()[0].name,
+                self.model.get_outputs()[1].name,
+                self.model.get_outputs()[2].name,
             ],
             {
                 self.model.get_inputs()[0].name: x,
+                self.model.get_inputs()[1].name: input_lengths,
             },
-        )[0]
+        )
 
-        return logits
+        return encoder_out, logits, encoder_out_lengths
 
 
 def load_tokens(filename: str):
@@ -111,15 +115,21 @@ def main():
         window_size=model.window_size,
         window_shift=model.window_shift,
     )
-
-    logits = model(
+    # breakpoint()
+    # numpy
+    input_lengths = np.array([features.shape[0]])
+    encoder_out, logits, encoder_out_lengths = model(
         x=features[None],
+        input_lengths=input_lengths,
     )
 
+    # breakpoint()
     idx = logits[0].argmax(axis=-1)
     print("initial ids", idx)
     id2token = load_tokens(args.tokens)
-    blank_id = model.blank_id
+    vocab_size = len(id2token)
+    blank_id = vocab_size - 1
+    # blank_id = model.blank_id
     print("blank_id", blank_id)
 
     unique_ids = []
