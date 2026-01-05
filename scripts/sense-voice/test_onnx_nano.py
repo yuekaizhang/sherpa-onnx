@@ -15,9 +15,12 @@ NodeArg(name='logits', type='tensor(float)', shape=['Addlogits_dim_0', 'Addlogit
 
 import argparse
 import base64
+import os
 from typing import Tuple
 
+import torch
 from test_onnx import compute_feat, load_audio
+from test_nano_torch import load_torch_model
 
 import onnxruntime as ort
 import librosa
@@ -74,11 +77,10 @@ class OnnxModel:
         # self.blank_id = int(meta["blank_id"])
 
     def __call__(self, x, input_lengths):
-        encoder_out, logits, encoder_out_lengths = self.model.run(
+        encoder_out, encoder_out_lengths = self.model.run(
             [
                 self.model.get_outputs()[0].name,
                 self.model.get_outputs()[1].name,
-                self.model.get_outputs()[2].name,
             ],
             {
                 self.model.get_inputs()[0].name: x,
@@ -86,7 +88,7 @@ class OnnxModel:
             },
         )
 
-        return encoder_out, logits, encoder_out_lengths
+        return encoder_out, encoder_out_lengths
 
 
 def load_tokens(filename: str):
@@ -117,11 +119,25 @@ def main():
     )
     # breakpoint()
     # numpy
-    input_lengths = np.array([features.shape[0]])
-    encoder_out, logits, encoder_out_lengths = model(
+    input_lengths = np.array([features.shape[0]], dtype=np.int32)
+    # to int32
+    encoder_out, encoder_out_lengths = model(
         x=features[None],
         input_lengths=input_lengths,
     )
+    
+    # Load torch model for the rest of processing
+    download_dir = os.path.dirname(args.tokens)
+    torch_model = load_torch_model(os.path.join(download_dir, "model_with_audio_adaptor_latest.pt"))
+    
+    encoder_out = torch.from_numpy(encoder_out)
+    encoder_out_lengths = torch.from_numpy(encoder_out_lengths)
+    
+    adaptor_encoder_out, adaptor_encoder_out_lens = torch_model.audio_adaptor(encoder_out, encoder_out_lengths)
+    ctc_encoder_out, ctc_encoder_out_lengths = torch_model.ctc_decoder(encoder_out, encoder_out_lengths)
+    ctc_logits = torch_model.ctc.ctc_lo(ctc_encoder_out)
+    
+    logits = ctc_logits.detach().cpu().numpy()
 
     # breakpoint()
     idx = logits[0].argmax(axis=-1)

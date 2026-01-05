@@ -60,7 +60,7 @@ def main():
     # breakpoint()
     input_lengths = torch.tensor([x.shape[1]])
     
-    encoder_out, logits, encoder_out_lengths = model(x.clone(), input_lengths)
+    encoder_out, ctc_encoder_out, logits, encoder_out_lengths = model(x.clone(), input_lengths)
     # breakpoint()
 
 

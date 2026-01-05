@@ -32,4 +32,4 @@ class Nano(nn.Module):
 
         # assert ctc_encoder_out_lengths == adaptor_encoder_out_lens, (ctc_encoder_out_lengths, adaptor_encoder_out_lens)
         ctc_logits = self.ctc.ctc_lo(ctc_encoder_out)
-        return adaptor_encoder_out, ctc_logits, adaptor_encoder_out_lens
+        return adaptor_encoder_out, ctc_encoder_out, ctc_logits, adaptor_encoder_out_lens
