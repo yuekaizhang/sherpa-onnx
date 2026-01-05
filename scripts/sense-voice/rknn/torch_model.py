@@ -453,8 +453,10 @@ class SenseVoiceEncoderSmall(nn.Module):
         xs_pad: torch.Tensor,
         ilens: torch.Tensor,
     ):
-        maxlen = xs_pad.shape[1]
-        masks = sequence_mask(ilens, maxlen=maxlen, device=ilens.device)[:, None, :]
+        maxlen = xs_pad.size(1)
+        # masks = sequence_mask(ilens, maxlen=maxlen, device=ilens.device)[:, None, :]
+        mask = torch.arange(maxlen, device=ilens.device).unsqueeze(0) < ilens.unsqueeze(1)
+        masks = mask.float()[:, None, :]
 
         xs_pad *= self.output_size**0.5
 
