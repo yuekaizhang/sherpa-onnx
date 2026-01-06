@@ -8,10 +8,8 @@ from typing import Any, Dict
 
 import onnx
 import torch
-from onnxruntime.quantization import QuantType, quantize_dynamic
-import tensorrt as trt
 
-from test_nano_torch import load_tokens, load_torch_model
+import tensorrt as trt
 
 
 def get_args():
@@ -88,7 +86,7 @@ def get_trt_kwargs_dynamic_batch(
 
 
 def convert_onnx_to_trt(
-    trt_model: str, trt_kwargs: Dict, onnx_model: str, dtype: torch.dtype = torch.float16
+    trt_model: str, trt_kwargs: Dict, onnx_model: str, dtype: torch.dtype = torch.float32
 ):
     """
     Convert an ONNX model to a TensorRT engine.
@@ -165,6 +163,7 @@ def main():
     if os.path.exists(filename):
         print(f"{filename} exists, skipping ONNX export.")
     else:
+        from test_nano_torch import load_torch_model
         download_dir = "/workspace_yuekai/asr/funasr-nano-with-ctc"
         if not os.path.exists(download_dir):
             # Fallback or check relative path if workspace path matches user info
@@ -210,7 +209,7 @@ def main():
             opt_batch_size=args.opt_batch_size,
             max_batch_size=args.max_batch_size
         )
-        convert_onnx_to_trt(trt_engine_file, trt_kwargs, filename, dtype=torch.float16)
+        convert_onnx_to_trt(trt_engine_file, trt_kwargs, filename, dtype=torch.float32)
 
 
 if __name__ == "__main__":
